@@ -8,8 +8,8 @@
   3. Nhập mỗi dòng 1 tên, chọn số bản sao mỗi tên -> "Lưu và phát"
   4. Tên KHÔNG được lưu: mỗi lần bật lại phải vào cài đặt nhập lại.
 
-  Ví dụ tên "Anh thich em" x100 sẽ hiện ra:
-    Anh thich em !   Anh thich em "   Anh thich em #  ...
+  Mỗi bản có đuôi vô hình khác nhau (khoảng trắng thường / khoảng trắng đặc biệt)
+  nên trên điện thoại nhìn giống hệt nhau nhưng vẫn là các WiFi riêng biệt.
 
   Board: ESP32C3 Dev Module, bật "USB CDC On Boot" nếu muốn xem Serial.
 */
@@ -31,6 +31,7 @@ String    names[MAX_NAMES];
 int       nameCount  = 0;
 int       copies     = 1;     // số bản sao mỗi tên (đang dùng)
 int       reqCopies  = 100;   // số bản sao người dùng nhập
+int       copyBits   = 0;     // số ký tự đuôi vô hình
 bool      lockIcon   = true;  // hiện ổ khóa
 bool      dirty      = false; // báo loop dừng vòng hiện tại khi có thay đổi
 uint16_t  seqNum     = 0;
@@ -70,13 +71,14 @@ String htmlEscape(const String& s) {
   return o;
 }
 
-// Tạo tên bản thứ k: "Tên gốc" + " " + ký tự đặc biệt
+// Tạo tên bản thứ k: tên gốc + đuôi vô hình (mã nhị phân của k)
+//   bit 0 -> khoảng trắng thường, bit 1 -> khoảng trắng đặc biệt (NBSP)
 String makeSsid(const String& base, int k) {
-  if (copies <= 1) return base;
-  static const char sym[] = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";  // 32 ký tự
-  String s = base + " ";
-  if (copies > 32) s += sym[(k / 32) % 32];
-  s += sym[k % 32];
+  if (copyBits == 0) return base;
+  String s = base;
+  for (int b = copyBits - 1; b >= 0; b--) {
+    s += ((k >> b) & 1) ? "\xC2\xA0" : " ";
+  }
   return s;
 }
 
@@ -96,7 +98,7 @@ void handleRoot() {
                "background:#e91e63;color:#fff;border:0;border-radius:8px}"
                "label{display:block;margin-top:12px}"
                "</style></head><body><h2>Tên WiFi cần phát</h2>"
-               "<p>Mỗi dòng 1 tên (tối đa 20 tên).</p>"
+               "<p>Mỗi dòng 1 tên (tối đa 20 tên). Nhiều bản sao thì tên dài sẽ bị cắt bớt, nên để tên ngắn.</p>"
                "<form method='POST' action='/save'><textarea name='list'>");
   h += cur;
   h += F("</textarea><label>Số bản sao mỗi tên (tổng tối đa 300)</label>"
@@ -113,10 +115,14 @@ void handleSave() {
   if (server.hasArg("list")) {
     reqCopies = constrain(server.arg("copies").toInt(), 1, MAX_TOTAL);
     lockIcon  = server.hasArg("lock");
-    parseNames(server.arg("list"), reqCopies > 1 ? 29 : 32);
+    parseNames(server.arg("list"), 32);
     copies = reqCopies;
     if (nameCount > 0 && copies * nameCount > MAX_TOTAL) copies = MAX_TOTAL / nameCount;
     if (copies < 1) copies = 1;
+    copyBits = 0;
+    while ((1 << copyBits) < copies) copyBits++;
+    // chừa chỗ cho đuôi vô hình (tối đa 2 byte mỗi ký tự)
+    for (int i = 0; i < nameCount; i++) names[i] = trimTo(names[i], 32 - 2 * copyBits);
     dirty = true;
   }
   server.sendHeader("Location", "/");
